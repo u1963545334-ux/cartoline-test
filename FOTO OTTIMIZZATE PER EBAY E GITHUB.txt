@@ -1,0 +1,99 @@
+Add-Type -AssemblyName System.Drawing
+
+$folder = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+Set-Location -Path $folder
+
+$outFolder = Join-Path $folder "ottimizzate"
+if (-not (Test-Path $outFolder)) {
+    New-Item -ItemType Directory -Path $outFolder | Out-Null
+}
+
+$maxSide = 1600
+$quality = 82L
+
+$jpgCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() |
+    Where-Object { $_.MimeType -eq "image/jpeg" }
+
+$encoderParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+$encoderParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter(
+    [System.Drawing.Imaging.Encoder]::Quality,
+    $quality
+)
+
+$files = Get-ChildItem -Path $folder -Filter "*.jpg" -File | Sort-Object Name
+
+if ($files.Count -eq 0) {
+    Write-Warning "Nessun file .jpg trovato in $folder."
+    exit 1
+}
+
+$totOrigKB = 0
+$totOptKB  = 0
+$elaborati = 0
+
+foreach ($file in $files) {
+    try {
+        $origBytes = $file.Length
+        $totOrigKB += ($origBytes / 1KB)
+
+        $img = [System.Drawing.Image]::FromFile($file.FullName)
+
+        $w = $img.Width
+        $h = $img.Height
+
+        if ($w -gt $maxSide -or $h -gt $maxSide) {
+            if ($w -ge $h) {
+                $newW = $maxSide
+                $newH = [int][Math]::Round(($h * $maxSide) / $w)
+            } else {
+                $newH = $maxSide
+                $newW = [int][Math]::Round(($w * $maxSide) / $h)
+            }
+        } else {
+            $newW = $w
+            $newH = $h
+        }
+
+        $bmp = New-Object System.Drawing.Bitmap($newW, $newH)
+        $bmp.SetResolution($img.HorizontalResolution, $img.VerticalResolution)
+
+        $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+        $graphics.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+        $graphics.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+        $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+
+        $graphics.DrawImage($img, 0, 0, $newW, $newH)
+
+        $destPath = Join-Path $outFolder $file.Name
+        if (Test-Path $destPath) {
+            Remove-Item -Path $destPath -Force
+        }
+
+        $bmp.Save($destPath, $jpgCodec, $encoderParams)
+
+        $graphics.Dispose()
+        $bmp.Dispose()
+        $img.Dispose()
+
+        $optBytes = (Get-Item $destPath).Length
+        $totOptKB += ($optBytes / 1KB)
+        $elaborati++
+
+        $origKB = [Math]::Round($origBytes / 1KB, 1)
+        $optKB  = [Math]::Round($optBytes / 1KB, 1)
+        Write-Host "$($file.Name): ${origKB} KB -> ${optKB} KB (${newW}x${newH})"
+    }
+    catch {
+        Write-Warning "Errore su $($file.Name): $($_.Exception.Message)"
+    }
+}
+
+$risparmioPct = if ($totOrigKB -gt 0) {
+    [Math]::Round((($totOrigKB - $totOptKB) / $totOrigKB) * 100, 1)
+} else { 0 }
+
+Write-Host ""
+Write-Host "Completato: $elaborati file salvati in '$outFolder'." -ForegroundColor Green
+Write-Host "Peso totale: $([Math]::Round($totOrigKB/1MB, 2)) MB -> $([Math]::Round($totOptKB/1MB, 2)) MB (risparmio: $risparmioPct%)" -ForegroundColor Cyan
