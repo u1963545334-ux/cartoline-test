@@ -1,0 +1,29 @@
+$folder = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+Set-Location -Path $folder
+
+$files = Get-ChildItem -Path $folder -Filter "*.jpg" | Sort-Object Name
+
+if ($files.Count -eq 0 -or ($files.Count % 2) -ne 0) {
+    Write-Warning "Trovati $($files.Count) file .jpg. Il totale deve essere pari (es. 18 file per 9 cartoline)."
+    exit
+}
+
+$numCartoline = $files.Count / 2
+$lotto = Read-Host "Inserisci il prefisso del lotto (es. TEST01)"
+
+# 1. Nomi temporanei per evitare conflitti durante la rinomina
+$idx = 1
+foreach ($f in $files) {
+    Rename-Item -Path $f.FullName -NewName ("TMP_{0:D4}.jpg" -f $idx)
+    $idx++
+}
+
+# 2. Rinomina definitiva in coppie _F e _R
+$tempFiles = Get-ChildItem -Path $folder -Filter "TMP_*.jpg" | Sort-Object Name
+for ($i = 0; $i -lt $numCartoline; $i++) {
+    $codice = "{0:D3}" -f ($i + 1)
+    Rename-Item -Path $tempFiles[$i * 2].FullName       -NewName "$lotto-$codice`_F.jpg"
+    Rename-Item -Path $tempFiles[($i * 2) + 1].FullName -NewName "$lotto-$codice`_R.jpg"
+}
+
+Write-Host "Fatto! Rinominate $numCartoline cartoline da $lotto-001 a $lotto-$("{0:D3}" -f $numCartoline)." -ForegroundColor Green
