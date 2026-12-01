@@ -1,0 +1,3 @@
+git add -A
+git commit -m "Caricate nuove foto"
+git push origin main
